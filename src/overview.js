@@ -137,7 +137,9 @@ function renderRunsTable(pb) {
 // PB history: each run's time (a dot, opening the run), and after each run the PB so far, the average of the last 5
 // runs and the sum of best (Earlygame, Midgame and Endgame's fastest so far)
 function renderPbHistory(valid) {
-  const el = $("#pbHistory"), runs = valid.slice().sort((a, b) => a.start - b.start);
+  // (along the bottom, when each was played: its log's start, or a run without a log, its date)
+  const when = r => r.start || (r.meta && r.meta.date ? Date.parse(r.meta.date + "T12:00:00Z") : null);
+  const el = $("#pbHistory"), runs = valid.filter(r => when(r) != null).sort((a, b) => when(a) - when(b));
   if (runs.length < 2) { el.innerHTML = ""; el.hidden = true; return; }
   el.hidden = false;
   let pb = Infinity; const best = [Infinity, Infinity, Infinity];
@@ -152,13 +154,21 @@ function renderPbHistory(valid) {
   const W = Math.max(300, Math.min(1200, inner || 960)), H = W < 600 ? 240 : 300, L = 48, R = 10, Tp = 12, B = 30;
   const ys = pts.flatMap(p => [p.t, p.pb, p.avg5, p.sob]).filter(v => v != null);
   const step = 15 * 60000, lo = Math.floor(Math.min(...ys) / step) * step, hi = Math.ceil(Math.max(...ys) / step) * step;
-  const x = k => L + (runs.length === 1 ? 0 : k / (runs.length - 1)) * (W - L - R), y = v => Tp + (1 - (v - lo) / (hi - lo || 1)) * (H - Tp - B);
+  const t0 = when(runs[0]), t1 = when(runs[runs.length - 1]);
+  const x = k => L + (t1 > t0 ? (when(runs[k]) - t0) / (t1 - t0) : k / (runs.length - 1)) * (W - L - R), y = v => Tp + (1 - (v - lo) / (hi - lo || 1)) * (H - Tp - B);
   const line = (key, cls) => { const ps = pts.filter(p => p[key] != null); return ps.length > 1 ? `<path class="ph-${cls}" d="${ps.map((p, i) => (i ? "L" : "M") + x(p.k).toFixed(1) + " " + y(p[key]).toFixed(1)).join(" ")}"/>` : ""; };
   // (the PB as steps: it only changes on a new PB)
   const pbPath = pts.map((p, i) => (i ? `H${x(p.k).toFixed(1)}V` : `M${x(p.k).toFixed(1)} `) + y(p.pb).toFixed(1)).join("");
   const grid = []; for (let v = lo; v <= hi; v += step) grid.push(`<line class="ph-grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ph-ax" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v, 0).replace(/:00$/, "")}</text>`);
-  const every = Math.max(1, Math.ceil(runs.length / Math.max(4, Math.floor((W - L) / 56))));
-  const xl = pts.filter(p => p.k % every === 0 || p.k === runs.length - 1).map(p => `<text class="ph-ax" x="${x(p.k)}" y="${H - 10}" text-anchor="middle">${esc(String(runNum(p.r)))}</text>`);
+  // (dates along the bottom: the 1st of each month, or each week or day for a shorter stretch; as many as fit)
+  const xt = t => L + (t1 > t0 ? (t - t0) / (t1 - t0) : 0) * (W - L - R), DAY = 86400000, fits = Math.max(2, Math.floor((W - L - R) / 64));
+  const ticks = [], d = new Date(t0); d.setHours(0, 0, 0, 0);
+  const span = (t1 - t0) / DAY, byMonth = span / 30 > fits / 2 || span > 90;
+  if (byMonth) { d.setDate(1); const months = Math.max(1, Math.ceil(span / 30 / fits)); for (; d.getTime() <= t1; d.setMonth(d.getMonth() + months)) ticks.push(d.getTime()); }
+  else { const days = [1, 2, 7, 14].find(n => span / n <= fits) || 30; for (; d.getTime() <= t1; d.setDate(d.getDate() + days)) ticks.push(d.getTime()); }
+  const years = new Date(t0).getFullYear() !== new Date(t1).getFullYear();
+  const label = t => new Date(t).toLocaleDateString(undefined, byMonth ? {month: "short", ...(years ? {year: "2-digit"} : {})} : {month: "short", day: "numeric"});
+  const xl = ticks.filter(t => t >= t0 - DAY && xt(t) >= L - 4).map(t => `<text class="ph-ax" x="${Math.max(L + 12, Math.min(W - R - 12, xt(t))).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(label(t))}</text>`);
   const dots = pts.map(p => `<circle class="ph-dot${p.t === p.pb && (p.k === 0 || p.t < pts[p.k - 1].pb) ? " pb" : ""}" cx="${x(p.k)}" cy="${y(p.t)}" r="5" data-open="${esc(p.r.id)}" tabindex="0" role="button" aria-label="${esc(runTitle(p.r))} · ${fmt(p.t, 0)}"><title>${esc(runTitle(p.r))} · ${esc(runDay(p.r))} · ${fmt(p.t, 0)}</title></circle>`);
   const now = pts[pts.length - 1];
   el.innerHTML = `
